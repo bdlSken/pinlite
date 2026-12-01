@@ -1,0 +1,149 @@
+CREATE TABLE PinCollection (
+    id TEXT NOT NULL PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    createdAt INTEGER NOT NULL
+);
+
+INSERT OR IGNORE INTO PinCollection(id, name, createdAt)
+VALUES ('default', 'Generale', 0);
+
+CREATE TABLE Bookmark (
+    id TEXT NOT NULL PRIMARY KEY,
+    title TEXT NOT NULL DEFAULT '',
+    thumbnailUrl TEXT NOT NULL,
+    originalImageUrl TEXT NOT NULL,
+    width INTEGER NOT NULL,
+    height INTEGER NOT NULL,
+    sourceUrl TEXT,
+    pinterestUrl TEXT,
+    collectionId TEXT NOT NULL DEFAULT 'default' REFERENCES PinCollection(id) ON DELETE RESTRICT,
+    notes TEXT NOT NULL DEFAULT '',
+    tags TEXT NOT NULL DEFAULT '',
+    savedAt INTEGER NOT NULL,
+    syncedToRemote INTEGER NOT NULL DEFAULT 0,
+    remoteBoardId TEXT
+);
+
+CREATE INDEX idx_bookmark_collection ON Bookmark(collectionId);
+CREATE INDEX idx_bookmark_saved_at ON Bookmark(savedAt DESC);
+
+CREATE VIRTUAL TABLE BookmarkFts USING fts4(
+    bookmarkId TEXT NOT NULL,
+    title TEXT NOT NULL,
+    notes TEXT NOT NULL,
+    tags TEXT NOT NULL,
+    collectionName TEXT NOT NULL
+);
+
+CREATE TABLE SearchHistory (
+    query TEXT NOT NULL PRIMARY KEY,
+    lastSearchedAt INTEGER NOT NULL
+);
+
+CREATE INDEX idx_search_history_time ON SearchHistory(lastSearchedAt DESC);
+
+-- Collections
+selectAllCollections:
+SELECT * FROM PinCollection
+ORDER BY CASE WHEN id = 'default' THEN 0 ELSE 1 END, name COLLATE NOCASE ASC;
+
+selectCollectionById:
+SELECT * FROM PinCollection WHERE id = ?;
+
+insertCollection:
+INSERT INTO PinCollection(id, name, createdAt)
+VALUES (?, ?, ?);
+
+renameCollection:
+UPDATE PinCollection
+SET name = ?
+WHERE id = ? AND id != 'default';
+
+deleteCollectionById:
+DELETE FROM PinCollection
+WHERE id = ? AND id != 'default';
+
+-- Bookmarks
+selectAllBookmarksWithCollection:
+SELECT b.*, c.name AS collectionName
+FROM Bookmark b
+INNER JOIN PinCollection c ON b.collectionId = c.id
+ORDER BY b.savedAt DESC;
+
+selectBookmarksByCollection:
+SELECT b.*, c.name AS collectionName
+FROM Bookmark b
+INNER JOIN PinCollection c ON b.collectionId = c.id
+WHERE b.collectionId = ?
+ORDER BY b.savedAt DESC;
+
+selectBookmarkById:
+SELECT b.*, c.name AS collectionName
+FROM Bookmark b
+INNER JOIN PinCollection c ON b.collectionId = c.id
+WHERE b.id = ?;
+
+selectSavedBookmarkIds:
+SELECT id FROM Bookmark;
+
+upsertBookmark:
+INSERT OR REPLACE INTO Bookmark(
+    id, title, thumbnailUrl, originalImageUrl, width, height,
+    sourceUrl, pinterestUrl, collectionId, notes, tags, savedAt,
+    syncedToRemote, remoteBoardId
+)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+updateBookmarkCollectionAndMeta:
+UPDATE Bookmark
+SET collectionId = ?, notes = ?, tags = ?
+WHERE id = ?;
+
+moveBookmarksToCollection:
+UPDATE Bookmark
+SET collectionId = ?
+WHERE collectionId = ?;
+
+deleteBookmarkById:
+DELETE FROM Bookmark WHERE id = ?;
+
+-- FTS4 Index Management
+upsertBookmarkFts:
+INSERT INTO BookmarkFts(bookmarkId, title, notes, tags, collectionName)
+VALUES (?, ?, ?, ?, ?);
+
+deleteBookmarkFtsById:
+DELETE FROM BookmarkFts WHERE bookmarkId = ?;
+
+clearBookmarkFts:
+DELETE FROM BookmarkFts;
+
+rebuildBookmarkFts:
+INSERT INTO BookmarkFts(bookmarkId, title, notes, tags, collectionName)
+SELECT b.id, b.title, b.notes, b.tags, c.name
+FROM Bookmark b
+INNER JOIN PinCollection c ON b.collectionId = c.id;
+
+searchBookmarksFts:
+SELECT b.*, c.name AS collectionName
+FROM Bookmark b
+INNER JOIN PinCollection c ON b.collectionId = c.id
+INNER JOIN BookmarkFts fts ON fts.bookmarkId = b.id
+WHERE BookmarkFts MATCH ?
+ORDER BY b.savedAt DESC;
+
+-- Search History
+selectRecentSearches:
+SELECT * FROM SearchHistory
+ORDER BY lastSearchedAt DESC
+LIMIT ?;
+
+upsertSearchQuery:
+INSERT OR REPLACE INTO SearchHistory(query, lastSearchedAt)
+VALUES (?, ?);
+
+deleteSearchQuery:
+DELETE FROM SearchHistory WHERE query = ?;
+
+clearSearchHistory:
+DELETE FROM SearchHistory;
